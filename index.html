@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>PROJECT: LAST DAWN</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b0d;color:#e9ecef;font-family:Arial,sans-serif;touch-action:none}
+canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none}
+.panel{background:rgba(5,9,12,.78);border:1px solid #58636a;border-radius:8px;padding:10px 13px;backdrop-filter:blur(5px)}
+#stats{position:absolute;top:14px;left:14px;min-width:190px;font-size:14px;line-height:1.7}
+#objective{position:absolute;top:14px;right:14px;max-width:260px;font-size:13px;text-align:right}
+#hint{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:13px;text-align:center;white-space:nowrap}
+#crosshair{position:absolute;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);border:1px solid #dce5e8;border-radius:50%;opacity:.8}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(#071016dd,#050809f2);z-index:5}
+.card{width:min(92vw,520px);padding:28px;background:#10191e;border:1px solid #53616a;border-radius:14px;text-align:center;box-shadow:0 20px 80px #000}
+h1{letter-spacing:4px;margin:0 0 8px;color:#d8e3e7}p{color:#b7c1c5;line-height:1.5}
+button{border:1px solid #9aadb4;background:#26383f;color:white;padding:13px 22px;border-radius:8px;font-weight:bold;font-size:15px}
+#mobile{display:none;position:fixed;inset:0;pointer-events:none}
+.pad{position:absolute;bottom:24px;left:22px;width:128px;height:128px;border-radius:50%;background:#ffffff18;border:2px solid #ffffff55;pointer-events:auto;touch-action:none}
+#stick{position:absolute;left:39px;top:39px;width:46px;height:46px;border-radius:50%;background:#d9e4e877;border:2px solid #fff9}
+.actions{position:absolute;right:18px;bottom:24px;display:flex;gap:10px;align-items:end;pointer-events:auto}
+.actions button{width:68px;height:68px;padding:4px;border-radius:50%;background:#182a30d9;font-size:12px;touch-action:none}
+#lookzone{position:absolute;right:0;top:18%;width:48%;height:55%;pointer-events:auto}
+@media(pointer:coarse){#mobile{display:block}#hint{bottom:165px;white-space:normal;width:90%}#objective{max-width:180px;font-size:11px}}
+</style>
+</head>
+<body>
+<div id="start"><div class="card"><h1>PROJECT: LAST DAWN</h1><p>Survival Horror • Episode 01: The Quarantine Zone</p><p>Jelajahi area karantina, kumpulkan amunisi, dan bertahan dari para infected.</p><p><b>Laptop:</b> WASD bergerak • Mouse melihat • Klik kiri menembak • R reload<br><b>HP:</b> Joystick bergerak • Geser area kanan untuk melihat • FIRE menembak</p><button id="startBtn">MULAI PERMAINAN</button></div></div>
+<div id="hud">
+ <div id="stats" class="panel">❤️ <span id="hp">100</span> HP<br>🔫 <span id="ammo">12</span> / <span id="reserve">48</span><br>☠ Infected: <span id="kills">0</span></div>
+ <div id="objective" class="panel">MISI 01<br>Temukan 3 persediaan medis.<br><span id="items">Persediaan: 0 / 3</span></div>
+ <div id="crosshair"></div><div id="hint" class="panel">Cari persediaan dan jangan biarkan infected mendekat.</div>
+</div>
+<div id="mobile"><div class="pad" id="pad"><div id="stick"></div></div><div id="lookzone"></div><div class="actions"><button id="reload">RELOAD</button><button id="fire">FIRE</button></div></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+(()=> {
+const $=id=>document.getElementById(id);
+let scene,camera,renderer,player,gun,clock,started=false,health=100,ammo=12,reserve=48,kills=0,meds=0,reloading=false,fireCooldown=0;
+const keys={},enemies=[],pickups=[],bullets=[];
+let yaw=0,pitch=-.12,moveX=0,moveY=0,lookTouch=null,lastTouchX=0,lastTouchY=0,gameOver=false;
+const WORLD=48;
+function mat(c,rough=1){return new THREE.MeshStandardMaterial({color:c,roughness:rough})}
+function box(x,y,z,sx,sy,sz,m){let o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),m);o.position.set(x,y,z);scene.add(o);return o}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x111a1e);scene.fog=new THREE.FogExp2(0x111a1e,.027);
+ camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,150);
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.body.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0x9aabb4,0x25221d,1.5));
+ let sun=new THREE.DirectionalLight(0xc5d0d2,2.0);sun.position.set(-12,24,8);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+ let ground=box(0,-.35,0,100,.6,100,mat(0x303638));ground.receiveShadow=true;
+ // road and cracked-looking concrete strips
+ box(0,-.02,0,8,.08,100,mat(0x202629));
+ for(let i=0;i<34;i++){let x=(Math.random()-.5)*90,z=(Math.random()-.5)*90; if(Math.abs(x)<7)continue;
+ let h=2+Math.random()*5,w=2+Math.random()*4;let b=box(x,h/2,z,w,h,2+Math.random()*4,mat([0x343d40,0x45494a,0x292f32][i%3]));b.castShadow=true;
+ for(let j=0;j<2;j++){let win=box(x+(j-.5)*w*.45,h*.65,z+1.02,w*.18,.65,.05,mat(0x18272d));}
+ }
+ // street lamps / crates
+ for(let i=0;i<12;i++){let x=(Math.random()-.5)*34,z=(Math.random()-.5)*42;if(Math.abs(x)<6)continue;box(x,.65,z,1.4,1.3,1.2,mat(0x51483a));}
+ // player
+ player=new THREE.Group();scene.add(player);player.position.set(0,0,8);
+ let body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.8,4,8),mat(0x344c4c));body.position.y=1.05;body.castShadow=true;player.add(body);
+ let head=new THREE.Mesh(new THREE.SphereGeometry(.27,12,10),mat(0xb9a18b));head.position.y=1.72;player.add(head);
+ gun=new THREE.Mesh(new THREE.BoxGeometry(.14,.14,.65),mat(0x171c20));gun.position.set(.42,1.28,-.4);player.add(gun);
+ // pickups
+ for(let i=0;i<3;i++){let p=new THREE.Mesh(new THREE.BoxGeometry(.55,.35,.45),mat(0x6b9d78));p.position.set([-10,11,4][i],.25,[-9,-12,-23][i]);p.userData.kind='med';scene.add(p);pickups.push(p)}
+ for(let i=0;i<5;i++)spawnEnemy([-14,-5,9,15,0][i],[-16,-24,-19,8,-32][i]);
+ clock=new THREE.Clock();updateCamera();animate();
+}
+function spawnEnemy(x,z){
+ let g=new THREE.Group();let skin=mat(0x65705c),dark=mat(0x303a32);
+ let torso=new THREE.Mesh(new THREE.CapsuleGeometry(.38,.72,4,7),skin);torso.position.y=.95;torso.castShadow=true;g.add(torso);
+ let head=new THREE.Mesh(new THREE.SphereGeometry(.27,10,8),mat(0x77776a));head.position.y=1.58;g.add(head);
+ for(let s of [-1,1]){let arm=new THREE.Mesh(new THREE.CapsuleGeometry(.12,.62,3,6),dark);arm.position.set(s*.48,1,-.05);arm.rotation.z=s*.28;g.add(arm)}
+ g.position.set(x,0,z);g.userData={hp:3,speed:1.0+Math.random()*.35,attack:0};scene.add(g);enemies.push(g);
+}
+function updateCamera(){let target=player.position.clone();target.y+=1.35;let dir=new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));let pos=target.clone().add(new THREE.Vector3(-dir.x*5,2.1,-dir.z*5));camera.position.lerp(pos,.22);camera.lookAt(target.clone().add(new THREE.Vector3(dir.x*2,dir.y*2,dir.z*2)));}
+function shoot(){
+ if(!started||gameOver||fireCooldown>0)return;
+ if(ammo<=0){$('hint').textContent='Amunisi habis. Tekan R untuk reload.';return}
+ ammo--;fireCooldown=.28;$('ammo').textContent=ammo;
+ let origin=camera.position.clone(),dir=new THREE.Vector3();camera.getWorldDirection(dir);
+ // hit closest enemy near aim ray
+ let best=null,bestD=30;
+ for(let e of enemies){if(e.userData.hp<=0)continue;let to=e.position.clone().add(new THREE.Vector3(0,1,0)).sub(origin);let along=to.dot(dir);if(along<0)continue;let closest=origin.clone().add(dir.clone().multiplyScalar(along));let dist=closest.distanceTo(e.position.clone().add(new THREE.Vector3(0,1,0)));if(dist<1.05&&along<bestD){best=e;bestD=along}}
+ if(best){best.userData.hp--;best.children[0].material=mat(0x8b5147);if(best.userData.hp<=0){best.visible=false;kills++;$('kills').textContent=kills}}
+}
+function reload(){if(reloading||ammo===12||reserve<=0)return;reloading=true;$('hint').textContent='Mengisi ulang...';setTimeout(()=>{let n=Math.min(12-ammo,reserve);ammo+=n;reserve-=n;$('ammo').textContent=ammo;$('reserve').textContent=reserve;reloading=false},950)}
+function update(dt){
+ if(!started||gameOver)return;fireCooldown=Math.max(0,fireCooldown-dt);
+ let f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-moveY, r=(keys.KeyD?1:0)-(keys.KeyA?1:0)+moveX;
+ let forward=new THREE.Vector3(Math.sin(yaw),0,-Math.cos(yaw)),right=new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw));
+ let v=forward.multiplyScalar(f).add(right.multiplyScalar(r));if(v.length()>1)v.normalize();player.position.add(v.multiplyScalar(5*dt));
+ player.position.x=THREE.MathUtils.clamp(player.position.x,-22,22);player.position.z=THREE.MathUtils.clamp(player.position.z,-43,43);
+ if(v.lengthSq()>.01)player.rotation.y=Math.atan2(v.x,v.z);
+ for(let e of enemies){if(!e.visible)continue;let d=player.position.clone().sub(e.position);let dist=d.length();if(dist>1.45){d.normalize();e.position.add(d.multiplyScalar(e.userData.speed*dt));e.lookAt(player.position.x,0,player.position.z)}else{e.userData.attack-=dt;if(e.userData.attack<=0){health=Math.max(0,health-8);$('hp').textContent=health;e.userData.attack=1.1;if(health<=0)endGame(false)}}}
+ for(let p of pickups){if(!p.visible)continue;if(p.position.distanceTo(player.position)<1.6){p.visible=false;meds++;$('items').textContent=`Persediaan: ${meds} / 3`;if(meds===3)endGame(true)}}
+ updateCamera();
+}
+function endGame(win){gameOver=true;$('start').style.display='grid';$('start').innerHTML=`<div class="card"><h1>${win?'MISI SELESAI':'GAME OVER'}</h1><p>${win?'Kamu berhasil mengumpulkan seluruh persediaan medis.':'Kamu tumbang di zona karantina.'}</p><p>Infected dieliminasi: ${kills}</p><button onclick="location.reload()">MAIN LAGI</button></div>`}
+function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.05);update(dt);renderer.render(scene,camera)}
+$('startBtn').onclick=()=>{$('start').style.display='none';started=true;if(matchMedia('(pointer:fine)').matches)renderer.domElement.requestPointerLock?.()};
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyR')reload()});document.addEventListener('keyup',e=>keys[e.code]=false);
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer?.domElement){yaw-=e.movementX*.0024;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.0018,-.55,.35)}});
+document.addEventListener('mousedown',e=>{if(e.button===0&&started)shoot()});
+$('fire').addEventListener('touchstart',e=>{e.preventDefault();shoot()},{passive:false});$('fire').addEventListener('click',shoot);$('reload').addEventListener('click',reload);
+const pad=$('pad'),stick=$('stick');pad.addEventListener('pointerdown',e=>{pad.setPointerCapture(e.pointerId);movePad(e)});pad.addEventListener('pointermove',e=>{if(e.buttons)movePad(e)});pad.addEventListener('pointerup',()=>{moveX=moveY=0;stick.style.transform='translate(0,0)'});
+function movePad(e){let r=pad.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),len=Math.hypot(dx,dy),m=Math.min(42,len);if(len){moveX=dx/len*m/42;moveY=dy/len*m/42}stick.style.transform=`translate(${moveX*42}px,${moveY*42}px)`}
+$('lookzone').addEventListener('pointerdown',e=>{lookTouch=e.pointerId;lastTouchX=e.clientX;lastTouchY=e.clientY;$('lookzone').setPointerCapture(e.pointerId)});
+$('lookzone').addEventListener('pointermove',e=>{if(lookTouch!==e.pointerId)return;let dx=e.clientX-lastTouchX,dy=e.clientY-lastTouchY;lastTouchX=e.clientX;lastTouchY=e.clientY;yaw-=dx*.008;pitch=THREE.MathUtils.clamp(pitch-dy*.005,-.55,.35)});
+$('lookzone').addEventListener('pointerup',()=>lookTouch=null);
+addEventListener('resize',()=>{if(!camera)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+init();
+})();
+</script>
+</body></html>
